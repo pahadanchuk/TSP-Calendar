@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tire Shop Plus — Appointment Calendar</title>
+
+  <!-- Supabase SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root{
+      --bg:#0b0b0c; --panel:#151518cc; --grid:#232327; --line:#2c2c31;
+      --accent:#ffd200; --accent2:#ff2d2d; --text:#f4f4f5; --muted:#b9b9be;
+      --ok:#22c55e;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; background:var(--bg); color:var(--text);
+      font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Ubuntu;
+    }
+    header{
+      position:sticky; top:0; z-index:10;
+      background:linear-gradient(180deg, #0b0b0c 0%, #0b0b0c 70%, #0b0b0c00 100%);
+      padding:14px 16px 8px; border-bottom:1px solid #1b1b1f;
+    }
+    .bar{ display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+    .brand{ display:flex; align-items:center; gap:10px; margin-right:auto; font-weight:800; letter-spacing:.3px; }
+    .brand .dot{
+      width:28px; height:28px; border-radius:50%;
+      background:conic-gradient(from 0deg,#000 0 75%, var(--accent) 75% 100%);
+      border:2px solid var(--accent); box-shadow:0 0 0 3px #000 inset;
+    }
+    .chip{padding:6px 10px; border:1px solid #26262b; border-radius:10px; color:var(--muted)}
+    input,select,button{
+      background:#111114; color:var(--text); border:1px solid #2a2a2f;
+      border-radius:10px; padding:8px 10px; outline:none;
+    }
+    button{ cursor:pointer; font-weight:600; transition:.15s; border-radius:12px; }
+    .btn{background:#1a1a20}.btn:hover{transform:translateY(-1px); border-color:#3a3a40}
+    .btn-primary{background:var(--accent); color:#111; border:0}
+    .btn-danger{background:var(--accent2); border:0}
+    .btn-ghost{background:transparent; border:1px dashed #2a2a2f; color:var(--muted)}
+    .legend{display:flex; gap:8px; align-items:center; color:var(--muted); font-size:13px}
+    .legend i{display:inline-block; width:12px; height:12px; border-radius:3px; background:var(--accent)}
+
+    main{padding:14px 12px 24px}
+    .calendar{ overflow:auto; background:var(--panel); border:1px solid #242428; border-radius:16px; }
+
+    .grid{
+      display:grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-auto-rows: 42px; /* 30 хв */
+      grid-auto-flow: row;
+      gap:0;
+      position: relative;
+    }
+
+    .grid .head, .grid .cell{
+      border-bottom:1px solid #2c2c31;
+      border-right:1px solid #2c2c31;
+      padding:10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+    }
+    .grid .head{ position:sticky; top:0; z-index:3; background:#111116; font-weight:700; color:var(--accent); }
+    .cell{position:relative; background:linear-gradient(180deg, #141419 0%, #101015 100%);}
+    .cell.hour-alt{background:linear-gradient(180deg, #16161c 0%, #121219 100%);}
+    .cell::after{
+      content: attr(data-time);
+      position:absolute; top:6px; right:8px;
+      font-size:11px; color:var(--muted); pointer-events:none;
+    }
+
+    .col-overlay{position: relative; pointer-events: none; z-index: 2;}
+
+    .booking{
+      position:absolute; left:8px; right:8px;
+      border-radius:10px; border:1px solid #333; padding:8px 10px;
+      display:flex; flex-direction:row; align-items:flex-start; gap:10px;
+      cursor:pointer;
+      background:linear-gradient(180deg, #222226 0%, #19191e 100%);
+      box-shadow:0 10px 18px #00000050, inset 0 1px 0 #ffffff10;
+      pointer-events:auto;
+    }
+    .booking .badge{ flex:0 0 auto; margin-top:2px; }
+    .booking .info{ display:flex; flex-direction:column; gap:2px; min-width:0; margin-top:-2px; }
+    .booking .title, .booking .sub{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .booking[data-status="confirmed"]{outline:2px solid var(--ok); outline-offset:-2px}
+    .booking .title { margin-top:-1px; }
+    .booking .sub{font-size:12px; color:var(--muted)}
+    .booking .badge{
+      font-size:11px; align-self:flex-start; padding:3px 6px; border-radius:999px;
+      background:var(--accent); color:#111; font-weight:800; letter-spacing:.3px;
+    }
+
+    dialog{
+      background:#0f0f12; color:var(--text); border:1px solid #29292f;
+      border-radius:14px; padding:0; width:min(640px, 96vw);
+    }
+    .modal-head{padding:14px 16px; border-bottom:1px solid #232329; display:flex; justify-content:space-between; align-items:center}
+    .modal-body{padding:14px 16px; display:grid; gap:10px; grid-template-columns:1fr 1fr}
+    .modal-body .full{grid-column:1/-1}
+    .modal-foot{padding:12px 16px; border-top:1px solid #232329; display:flex; gap:8px; justify-content:flex-end}
+
+    /* Wheels UI */
+    .wheel-grid{ display:grid; grid-template-columns:repeat(2, 80px); gap:10px; justify-content:center; align-items:center; margin:6px auto 2px; }
+    .wheel{ position:relative; width:80px; height:80px; border-radius:12px; border:1px solid #2a2a2f; background:#19191e; color:var(--text); font-weight:800; letter-spacing:.4px; display:flex; align-items:center; justify-content:center; cursor:pointer; transition:transform .12s ease, border-color .12s ease, box-shadow .12s ease; }
+    .wheel:hover{ transform:translateY(-1px); border-color:#3a3a40; box-shadow:0 4px 12px #0006; }
+    .wheel small{ position:absolute; bottom:6px; left:6px; right:6px; font:11px/1.2 system-ui; color:var(--muted); text-align:center; opacity:.9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .wheel[data-val="Repair"]{ outline:2px solid #f59e0b; outline-offset:-2px; }
+    .wheel[data-val="Replacement"]{ outline:2px solid #ef4444; outline-offset:-2px; }
+    .wheel[data-val="Balancing"]{ outline:2px solid #22c55e; outline-offset:-2px; }
+
+    /* Vehicle color picker — свотч */
+    .color-swatch{
+      width:34px; height:34px; border-radius:8px; border:1px solid #2a2a2f;
+      background:#888; cursor:pointer; position:relative; flex:0 0 auto;
+      box-shadow:inset 0 1px 0 #ffffff10;
+    }
+    .color-swatch::after{ content:''; position:absolute; inset:-3px; border-radius:10px; pointer-events:none; }
+
+    /* Палітра (fixed, не розтягує документ) */
+    .color-popover{
+      position:fixed;
+      z-index:9999;
+      left:0; top:0; /* координати виставляє JS */
+      display:flex;
+      flex-direction:column;
+      gap:8px;
+      padding:10px;
+      border:1px solid #2a2a2f;
+      border-radius:12px;
+      background:#141418;
+      box-shadow:0 10px 24px #0009;
+      width:48px; /* має збігатися з JS */
+    }
+
+    .color-chip{ width:24px; height:24px; border-radius:6px; border:1px solid #2a2a2f; cursor:pointer; }
+    .color-chip[aria-selected="true"]{ outline:2px solid var(--accent); outline-offset:2px; }
+    .color-name{ color:var(--muted); font-size:12px; margin-left:8px }
+
+    /* Крапка-колір у картці бронювання */
+    .booking .dot{ width:10px; height:10px; border-radius:999px; display:inline-block; margin-right:6px; border:1px solid #2a2a2f; vertical-align:middle; }
+
+    /* Глобальні дрібниці */
+    .clock{ font-weight:700; letter-spacing:.3px; padding:6px 10px; }
+    .clock-toggle{ display:inline-flex; align-items:center; gap:6px; margin-left:6px; user-select:none; color:var(--muted); font-size:13px; }
+    .clock-toggle input{ accent-color:var(--accent); width:16px; height:16px; }
+    .inline{ display:flex; gap:8px; align-items:center; }
+
+    /* Closed bay paint */
+    .bay-closed{ background-image:repeating-linear-gradient(45deg,#2a2a2f 0 12px,#1a1a1f 12px 24px); opacity:.55; cursor:not-allowed; }
+
+    /* Шар колонки для малювання бронювань поверх сітки */
+    .col-layer{ position:absolute; top:0; bottom:0; pointer-events:none; }
+    .col-layer .booking{ left:8px; right:8px; }
+
+    /* Завадник горизонтальному скролу, якщо раптом */
+    html, body{ overflow-x:hidden; }
+
+    /* Звужений рядок Vehicle: грід ПОВЕРХ .inline{display:flex} */
+    .modal-body .full.vehicle-row .inline{
+      display:grid !important;
+      grid-template-columns: 1fr 34px; /* інпут + свотч */
+      gap:8px; align-items:center;
+    }
+    .modal-body .full.vehicle-row input#vehicle{ width:100%; min-width:0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <div class="dot"></div>
+        Tire Shop Plus <span class="chip">Appointment Calendar</span>
+      </div>
+      <div class="toolbar">
+        <button class="btn" id="todayBtn">Today</button>
+
+        <span id="liveClock" class="clock" aria-live="polite">--:--:-- AM</span>
+        <label class="clock-toggle">
+          <input type="checkbox" id="clockMode"><span>24h</span>
+        </label>
+
+        <input type="date" id="datePicker" />
+        <button class="btn-primary" id="addBookingBtn">+ New Booking</button>
+        <button class="btn-ghost" id="closeBayBtn">Close bays</button>
+      </div>
+    </div>
+    <button class="btn" id="signOutBtn" style="display:none">Sign out</button>
+
+    <!-- AUTH GATE -->
+    <div id="authGate" style="position:fixed; inset:0; z-index:9999; display:none; background:rgba(11,11,12,.96); backdrop-filter: blur(6px); align-items:center; justify-content:center;">
+      <form id="authForm" style="width:min(360px,92vw); border:1px solid #242428; border-radius:16px; background:#121216; padding:16px; display:grid; gap:10px;">
+        <strong style="font-size:18px">Staff login</strong>
+        <input id="authEmail" type="email" placeholder="name@tireshopplus.ca" required />
+        <input id="authPass"  type="password" placeholder="Password" required />
+        <button class="btn-primary" type="submit">Sign in</button>
+        <div id="authError" style="color:#ff6b6b; font-size:13px; min-height:16px"></div>
+      </form>
+    </div>
+  </header>
+
+  <main>
+    <div class="calendar">
+      <div id="grid" class="grid"></div>
+    </div>
+  </main>
+
+  <!-- Booking modal -->
+  <dialog id="bookingModal">
+    <form id="bookingForm" method="dialog">
+      <div class="modal-head">
+        <strong id="modalTitle">New Booking</strong>
+        <button type="button" class="btn" id="closeModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label>Bay</label>
+          <select id="bay" required>
+            <option value="1">Bay 1</option>
+            <option value="2">Bay 2</option>
+            <option value="3">Bay 3</option>
+          </select>
+        </div>
+        <div>
+          <label>Status</label>
+          <select id="status">
+            <option value="pending">Pending</option>
+            <option value="confirmed">Confirmed</option>
+          </select>
+        </div>
+        <div>
+          <label>Start (time)</label>
+          <select id="startHour"></select>
+        </div>
+        <div>
+          <label>Duration</label>
+          <select id="duration">
+            <option value="0.5">30 minutes</option>
+            <option value="1">1 hour</option>
+            <option value="1.5">1 h 30 m</option>
+            <option value="2">2 hours</option>
+            <option value="3">3 hours</option>
+          </select>
+        </div>
+        <div>
+          <label>Customer</label>
+          <input id="customer" placeholder="Full name" required />
+        </div>
+        <div>
+          <label>Phone</label>
+          <input id="phone" type="tel" placeholder="+1 (780) 123-4567" />
+        </div>
+
+        <!-- Vehicle + color -->
+        <div class="full vehicle-row" style="position:relative">
+          <label>Vehicle <span id="vehicleColorName" class="color-name"></span></label>
+          <div class="inline">
+            <input id="vehicle" placeholder="e.g., BMW X3 2007 N52" style="flex:1" />
+            <button type="button" id="colorBtn" class="color-swatch" aria-label="Vehicle color"></button>
+          </div>
+          <div id="colorPopover" class="color-popover" hidden></div>
+        </div>
+
+        <div class="full">
+          <label>Wheels (top view) — click to set per wheel</label>
+          <div id="wheelGrid" class="wheel-grid">
+            <button type="button" class="wheel" data-wheel="DF"><span>DF</span><small>—</small></button>
+            <button type="button" class="wheel" data-wheel="PF"><span>PF</span><small>—</small></button>
+            <button type="button" class="wheel" data-wheel="DR"><span>DR</span><small>—</small></button>
+            <button type="button" class="wheel" data-wheel="PR"><span>PR</span><small>—</small></button>
+          </div>
+          <div class="hint">Click repeatedly to cycle: Repair → Replacement → Balancing → (clear)</div>
+        </div>
+
+        <div class="full">
+          <label>Service</label>
+          <div class="inline">
+            <select id="service">
+              <option value="Balancing">Balancing</option>
+              <option value="Repair">Repair</option>
+              <option value="Replacement">Replacement</option>
+            </select>
+            <button type="button" class="btn" id="applyAllBtn">All 4</button>
+            <button type="button" class="btn-ghost" id="clearAllBtn">Clear</button>
+          </div>
+        </div>
+
+        <div class="full">
+          <label>Notes</label>
+          <textarea id="notes" placeholder="e.g., 4 replacements + 1 repair" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn-danger" id="deleteBtn" style="display:none">Delete</button>
+        <button type="submit" class="btn-primary" id="saveBtn">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Close bays modal -->
+  <dialog id="closeBayModal">
+    <form method="dialog">
+      <div class="modal-head">
+        <strong>Close bays</strong>
+        <button type="button" class="btn" id="closeCloseBayModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <label>From date</label>
+          <input type="date" id="closeFrom" />
+        </div>
+        <div>
+          <label>To date</label>
+          <input type="date" id="closeTo" />
+        </div>
+        <div>
+          <label>Start time</label>
+          <select id="closeStart"></select>
+        </div>
+        <div>
+          <label>End time</label>
+          <select id="closeEnd"></select>
+        </div>
+        <div class="full">
+          <label>Bays</label>
+          <div class="inline">
+            <label><input type="checkbox" id="closeBay1"> Bay 1</label>
+            <label><input type="checkbox" id="closeBay2"> Bay 2</label>
+            <label><input type="checkbox" id="closeBay3"> Bay 3</label>
+          </div>
+        </div>
+        <div class="hint full">Tip: choose a date range and a time window (e.g., 08:30–17:30). 30-min steps supported.</div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="clearClosedRanges">Clear</button>
+        <button type="submit" class="btn-primary" id="saveClosedRanges">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    /* ===== Supabase config ===== */
+    const SUPABASE_URL  = 'https://ylyxslpuiaumoyvhkdqf.supabase.co';
+    const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InlseXhzbHB1aWF1bW95dmhrZHFmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA4NDczNjgsImV4cCI6MjA3NjQyMzM2OH0.4OQ-CQM9nJkI1Dfhkz_MfI_TRwtqMbpr1VbkIX5j6uw';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+
+    // ===== AUTH helpers =====
+    const authGate  = document.getElementById('authGate');
+    const authForm  = document.getElementById('authForm');
+    const authEmail = document.getElementById('authEmail');
+    const authPass  = document.getElementById('authPass');
+    const authError = document.getElementById('authError');
+    const signOutBtn= document.getElementById('signOutBtn');
+
+    function setAuthedUI(isAuthed){
+      authGate.style.display = isAuthed ? 'none' : 'flex';
+      signOutBtn.style.display = isAuthed ? 'inline-flex' : 'none';
+      addBookingBtn.disabled = !isAuthed || isPastDate(state.date);
+      document.getElementById('closeBayBtn').disabled = !isAuthed || isPastDate(state.date);
+    }
+
+    async function refreshAfterAuth(){
+      renderGrid();
+      await pullFromCloud();
+    }
+
+    async function ensureAuth(){
+      const { data } = await sb.auth.getSession();
+      const session = data?.session;
+      setAuthedUI(!!session);
+      return !!session;
+    }
+
+    authForm?.addEventListener('submit', async (e)=>{
+      e.preventDefault();
+      authError.textContent = '';
+      const email = authEmail.value.trim();
+      const password = authPass.value;
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error){ authError.textContent = error.message || 'Login failed'; return; }
+      setAuthedUI(true);
+      await refreshAfterAuth();
+    });
+
+    signOutBtn?.addEventListener('click', async ()=>{
+      await sb.auth.signOut();
+      setAuthedUI(false);
+    });
+
+    sb.auth.onAuthStateChange((_evt, _session)=>{
+      setAuthedUI(!!_session);
+    });
+
+    async function sbListDay(dateStr){
+      const { data, error } = await sb.from('bookings').select('*').eq('date', dateStr).order('start', {ascending:true});
+      if(error){ console.error('sbListDay', error); return []; }
+      return data || [];
+    }
+    async function sbUpsert(row){
+      const { error } = await sb.from('bookings').upsert(row).select();
+      if(error) console.error('sbUpsert', error);
+    }
+    async function sbDelete(id){
+      const { error } = await sb.from('bookings').delete().eq('id', id);
+      if(error) console.error('sbDelete', error);
+    }
+    async function pullFromCloud(){
+      const rows = await sbListDay(state.date);
+      state.bookings[state.date] = rows.map(r=>({
+        id:r.id, bay:Number(r.bay), start:Number(r.start), end:Number(r.end),
+        customer:r.customer||'', vehicle:r.vehicle||'', service:r.service||'',
+        status:r.status||'pending', wheels:r.wheels||{}, notes:r.notes||'', phone:r.phone||'',
+        color: r.color || null         // ⬅ підхоплюємо колір
+      }));
+      saveBookings(); renderGrid();
+    }
+
+    /* ===== Конфіг і стан ===== */
+    const CONFIG = {
+      startHour: 8.5,   // 8:30
+      endHour: 17.5,    // 5:30 PM
+      bays: [1,2,3], storageKey: 'tsp_calendar_v1', closedKey: 'tsp_closed_ranges_v1'
+    };
+    let state = { date: toDateInputValue(new Date()), bookings: loadBookings(), closed: loadClosed(), editingId: null };
+
+    // розмір одного СЛОТА (30 хв) у px
+    let SLOT_PX = 42;
+    let COL_LAYERS = {};
+
+    const WHEELS = ['DF','PF','DR','PR'];
+    const grid = document.getElementById('grid');
+    const datePicker = document.getElementById('datePicker');
+    const addBookingBtn = document.getElementById('addBookingBtn');
+    const modal = document.getElementById('bookingModal');
+    const form = document.getElementById('bookingForm');
+
+    const startHourSel = document.getElementById('startHour');
+    const durationSel  = document.getElementById('duration');
+    const baySel       = document.getElementById('bay');
+    const statusSel    = document.getElementById('status');
+    const customerInp  = document.getElementById('customer');
+    const phoneInp     = document.getElementById('phone');
+    const vehicleInp   = document.getElementById('vehicle');
+    const serviceInp   = document.getElementById('service');
+    const notesInp     = document.getElementById('notes');
+    const saveBtn      = document.getElementById('saveBtn');
+
+    const applyAllBtn  = document.getElementById('applyAllBtn');
+    const clearAllBtn  = document.getElementById('clearAllBtn');
+    if (applyAllBtn) applyAllBtn.onclick = () => setAllWheels(serviceInp.value);
+    if (clearAllBtn) clearAllBtn.onclick = () => setAllWheels('');
+
+    // ===== Vehicle color UI =====
+    const colorBtn   = document.getElementById('colorBtn');
+    const colorPop   = document.getElementById('colorPopover');
+    const colorNameEl= document.getElementById('vehicleColorName');
+
+    const COMMON_COLORS = [
+      {name:'White',   hex:'#ffffff'},
+      {name:'Black',   hex:'#111111'},
+      {name:'Silver',  hex:'#c0c0c0'},
+      {name:'Gray',    hex:'#7a7a7a'},
+      {name:'Blue',    hex:'#1e3a8a'},
+      {name:'Red',     hex:'#b91c1c'},
+      {name:'Green',   hex:'#166534'},
+      {name:'Beige',   hex:'#c9b7a6'},
+      {name:'Brown',   hex:'#6b4f3a'},
+      {name:'Yellow',  hex:'#eab308'},
+      {name:'Orange',  hex:'#ea580c'},
+      {name:'Gold',    hex:'#b8860b'}
+    ];
+    let currentColor = { name:'', hex:'' };
+
+    function renderColorPalette(){
+      if (!colorPop) return;
+      colorPop.innerHTML = '';
+      COMMON_COLORS.forEach(c=>{
+        const b = document.createElement('button');
+        b.type='button'; b.className='color-chip'; b.style.background = c.hex;
+        b.setAttribute('title', c.name);
+        if (c.hex === currentColor.hex) b.setAttribute('aria-selected','true');
+        b.onclick = ()=>{ setVehicleColor(c); hidePalette(); };
+        colorPop.appendChild(b);
+      });
+    }
+    function setVehicleColor(c){
+      currentColor = c || {name:'', hex:''};
+      if (colorBtn) colorBtn.style.background = currentColor.hex || '#888';
+      if (colorNameEl) colorNameEl.textContent = currentColor.name ? `(${currentColor.name})` : '';
+    }
+
+    /* === Positioning for the fixed popover === */
+    function placePalette(){
+      if (!colorBtn || !colorPop) return;
+
+      const br  = colorBtn.getBoundingClientRect();
+      const gap = 10;                 // відступ між кнопкою та поповером
+      const w   = 48;                 // ширина .color-popover (має збігатися з CSS)
+      const h   = colorPop.offsetHeight || 280; // приблизна висота
+
+      // спочатку праворуч
+      let left = br.right + gap;
+      let top  = br.top;
+
+      // якщо справа не влазить — фліп вліво
+      if (left + w + 8 > window.innerWidth){
+        left = br.left - w - gap;
+      }
+
+      // корекція по вертикалі
+      const maxTop = window.innerHeight - h - 8;
+      top = Math.max(8, Math.min(top, maxTop));
+
+      colorPop.style.left = left + 'px';
+      colorPop.style.top  = top  + 'px';
+    }
+
+    function togglePalette(){
+      if (colorPop.hidden){
+        renderColorPalette();
+        colorPop.hidden = false;
+        requestAnimationFrame(placePalette); // позиціонуємо після рендеру
+      } else {
+        hidePalette();
+      }
+    }
+    function hidePalette(){ colorPop.hidden = true; }
+
+    colorBtn?.addEventListener('click', (e)=>{ e.stopPropagation(); togglePalette(); });
+    document.addEventListener('click', ()=> hidePalette());
+    window.addEventListener('resize', ()=>{ if(!colorPop.hidden) placePalette(); });
+    window.addEventListener('scroll', ()=>{ if(!colorPop.hidden) placePalette(); }, true);
+
+    const deleteBtn    = document.getElementById('deleteBtn');
+    const closeModalBtn= document.getElementById('closeModal');
+
+    // Clock
+    const liveClockEl = document.getElementById('liveClock');
+    const clockModeEl = document.getElementById('clockMode');
+    const CLOCK_KEY = 'tsp_clock_24h';
+    const savedMode = localStorage.getItem(CLOCK_KEY);
+    if (savedMode !== null && clockModeEl) clockModeEl.checked = (savedMode === 'true');
+    function fmtClock(d, use24){
+      const hh=d.getHours(), mm=String(d.getMinutes()).padStart(2,'0'), ss=String(d.getSeconds()).padStart(2,'0');
+      if(use24) return `${String(hh).padStart(2,'0')}:${mm}:${ss}`;
+      let h=hh%12; if(!h) h=12; return `${h}:${mm}:${ss} ${hh>=12?'PM':'AM'}`;
+    }
+    function updateClock(){ if(liveClockEl) liveClockEl.textContent = fmtClock(new Date(), clockModeEl?.checked ?? false); }
+    updateClock(); setInterval(updateClock, 1000);
+    if (clockModeEl) clockModeEl.onchange = ()=>{ localStorage.setItem(CLOCK_KEY, clockModeEl.checked?'true':'false'); updateClock(); };
+
+    function todayStr(){ return toDateInputValue(new Date()); }
+    function isPastDate(d){ return d < todayStr(); }
+    function updateReadOnlyUI(){
+      const ro = isPastDate(state.date);
+      const bounds = getDayBounds(state.date);
+      const disabled = ro || !!bounds.closed;
+      addBookingBtn.disabled = disabled;
+      document.getElementById('closeBayBtn').disabled = disabled;
+    }
+
+    // Close bays ui refs
+    const closeBayBtn = document.getElementById('closeBayBtn');
+    const closeBayModal = document.getElementById('closeBayModal');
+    const closeCloseBayModal = document.getElementById('closeCloseBayModal');
+    const closeFrom = document.getElementById('closeFrom');
+    const closeTo   = document.getElementById('closeTo');
+    const closeStart= document.getElementById('closeStart');
+    const closeEnd  = document.getElementById('closeEnd');
+    const chk1 = document.getElementById('closeBay1');
+    const chk2 = document.getElementById('closeBay2');
+    const chk3 = document.getElementById('closeBay3');
+    const saveClosedRanges = document.getElementById('saveClosedRanges');
+    const clearClosedRanges = document.getElementById('clearClosedRanges');
+
+    function getDayBounds(dateStr){
+      // 0 = Sun, 6 = Sat
+      const d = new Date(dateStr + 'T00:00:00');
+      const dow = d.getDay();
+      if (dow === 0) return { start: 0,   end: 0,   closed: true }; // Sunday CLOSED
+      if (dow === 6) return { start: 8.5, end: 15,  closed: false }; // Sat 8:30–3:00
+      return             { start: 8.5, end: 17.5, closed: false };   // Mon–Fri 8:30–5:30
+    }
+
+    function buildHalfHourOptions(sel, start, end){
+      sel.innerHTML = '';
+      for(let h=start; h<=end; h+=0.5){
+        const opt = document.createElement('option');
+        opt.value = h;
+        opt.textContent = fmtHour12(h);
+        sel.appendChild(opt);
+      }
+    }
+
+    if (closeBayBtn){
+      closeBayBtn.onclick = ()=>{
+        if (isPastDate(state.date)) return;
+        const {start,end} = getDayBounds(state.date);
+        closeFrom.value = state.date; closeTo.value = state.date;
+        buildHalfHourOptions(closeStart, start, end);
+        buildHalfHourOptions(closeEnd, start, end);
+        closeStart.value = start; closeEnd.value = end;
+        chk1.checked = chk2.checked = chk3.checked = false;
+        closeBayModal.showModal();
+      };
+    }
+    if (closeCloseBayModal) closeCloseBayModal.onclick = ()=> closeBayModal.close();
+
+    if (saveClosedRanges){
+      saveClosedRanges.onclick = (e)=>{
+        e.preventDefault();
+        const bays = [];
+        if (chk1.checked) bays.push(1);
+        if (chk2.checked) bays.push(2);
+        if (chk3.checked) bays.push(3);
+        const start = Number(closeStart.value);
+        const end   = Number(closeEnd.value);
+        if (!bays.length) { alert('Select at least one bay.'); return; }
+        if (end<=start){ alert('End time must be after start time.'); return; }
+        if (!closeFrom.value || !closeTo.value){ alert('Select date range.'); return; }
+        const entry = { from: closeFrom.value, to: closeTo.value, start, end, bays };
+        const arr = state.closed || [];
+        arr.push(entry);
+        state.closed = arr;
+        saveClosed(); closeBayModal.close(); renderGrid();
+      };
+    }
+    if (clearClosedRanges){
+      clearClosedRanges.onclick = ()=>{
+        const d = state.date;
+        if (isPastDate(d)){ alert('Cannot clear past days.'); return; }
+        state.closed = (state.closed||[]).filter(r => !(r.from<=d && d<=r.to));
+        saveClosed(); renderGrid();
+      };
+    }
+
+    // ==== GRID ====
+    buildGrid(); ensureOverlays(); buildHourOptions(); renderGrid(); updateReadOnlyUI(); pullFromCloud();
+    document.getElementById('todayBtn').onclick = ()=>{ state.date = toDateInputValue(new Date()); datePicker.value = state.date; renderGrid(); updateReadOnlyUI(); pullFromCloud(); }
+    datePicker.onchange = ()=>{ state.date = datePicker.value; renderGrid(); updateReadOnlyUI(); pullFromCloud(); }
+    addBookingBtn.onclick = ()=>{
+      const b = getDayBounds(state.date);
+      if (isPastDate(state.date) || b.closed) return;
+      openModal();
+    };
+
+    function buildGrid(){
+      grid.innerHTML='';
+      const ro = isPastDate(state.date);
+      const {start, end, closed} = getDayBounds(state.date);
+
+      // заголовки колонок
+      CONFIG.bays.forEach(bay=>grid.appendChild(cell('head',`Bay ${bay}`)));
+
+      if (closed){
+        CONFIG.bays.forEach(bay=>{
+          const c = cell('cell','Closed');
+          c.classList.add('bay-closed');
+          c.dataset.bay = bay;
+          c.dataset.hour = 0;
+          c.dataset.time = '';
+          c.onclick = null;
+          grid.appendChild(c);
+        });
+        return;
+      }
+
+      // Звичайний день: крок 30 хвилин
+      for(let h=start; h<=end-0.5; h+=0.5){
+        CONFIG.bays.forEach(bay=>{
+          const c=cell('cell','');
+          c.dataset.bay=bay; c.dataset.hour=h;
+          c.dataset.time = fmtHour12(h);
+          if (isClosed(state.date, bay, h, h+0.5) || ro) {
+            c.classList.add('bay-closed');
+            c.onclick = null;
+          } else {
+            c.addEventListener('click', (e) => {
+              const rect = c.getBoundingClientRect();
+              const isBottom = (e.clientY - rect.top) > rect.height/2;
+              const startSnap = Math.round((h + (isBottom?0.25:0))*2)/2; // 30-хв
+              const prefill = Math.min(isBottom ? 0.5 : 1, end - startSnap);
+              if (prefill <= 0) return;
+              openModal({ bay, start: startSnap }, { prefillDuration: prefill });
+            });
+          }
+          grid.appendChild(c);
+        });
+      }
+    }
+
+    function ensureOverlays(){
+      Object.values(COL_LAYERS).forEach(el => el.remove());
+      COL_LAYERS = {};
+
+      const anyCell = grid.querySelector('.cell');
+      if (anyCell) SLOT_PX = anyCell.getBoundingClientRect().height;
+
+      const gridRect = grid.getBoundingClientRect();
+      const {start} = getDayBounds(state.date);
+
+      CONFIG.bays.forEach(bay=>{
+        const firstCell = grid.querySelector(`.cell[data-bay="${bay}"][data-hour="${start}"]`);
+        if (!firstCell) return;
+        const rc = firstCell.getBoundingClientRect();
+
+        const layer = document.createElement('div');
+        layer.className = 'col-overlay';
+        layer.style.position = 'absolute';
+        layer.style.top = (rc.top - gridRect.top) + 'px';
+        layer.style.left = (rc.left - gridRect.left) + 'px';
+        layer.style.width = rc.width + 'px';
+        layer.style.height = (gridRect.height - (rc.top - gridRect.top)) + 'px';
+        layer.style.pointerEvents = 'none';
+        grid.appendChild(layer);
+        COL_LAYERS[bay] = layer;
+      });
+    }
+
+    window.addEventListener('resize', ()=>{ ensureOverlays(); renderGrid(); });
+
+    function renderGrid(){
+      buildGrid();
+      ensureOverlays();
+      (state.bookings[state.date]||[]).forEach(drawBooking);
+    }
+
+    function drawBooking(b){
+      const layer = COL_LAYERS[b.bay];
+      if (!layer) return;
+
+      const {start} = getDayBounds(state.date);
+
+      const slotsFromStart = Math.round((b.start - start) / 0.5);
+      const slotsDuration  = Math.round((b.end   - b.start) / 0.5);
+
+      const topPx = slotsFromStart * SLOT_PX;
+      const heightPx = Math.max(slotsDuration * SLOT_PX, SLOT_PX);
+
+      const wheelInfo = b.wheels ? wheelsSummary(b.wheels) : '';
+      const notesPart = b.notes ? ' — ' + esc(b.notes) : '';
+
+      const div = document.createElement('div');
+      div.className = 'booking';
+      if (b.status) div.setAttribute('data-status', b.status);
+      div.innerHTML = `
+        <span class="badge">${b.service || 'Service'}</span>
+        <div class="info">
+          <div class="title">
+            ${b.color && b.color.hex ? `<span class="dot" style="background:${b.color.hex}" title="${b.color.name || b.color.hex}"></span>` : ''}
+            ${b.customer ? esc(b.customer) : ''}${b.vehicle ? ' — ' + esc(b.vehicle) : ''}
+          </div>
+          <div class="sub">${fmtHour12(b.start)}–${fmtHour12(b.end)}${wheelInfo}${notesPart} • Bay ${b.bay}</div>
+        </div>
+      `;
+      div.style.top = topPx + 'px';
+      div.style.height = heightPx + 'px';
+      div.onclick = (e)=>{ e.stopPropagation(); openModal(b, { readOnly: isPastDate(state.date) }); };
+      layer.appendChild(div);
+    }
+
+    function cell(cls,txt){const d=document.createElement('div');d.className=cls;d.textContent=txt;return d;}
+
+    function fmtHour12(h){
+      const hours = Math.floor(h);
+      const mins  = (h%1 ? 30 : 0);
+      const ampm = hours>=12 ? 'PM':'AM';
+      let hr = hours%12; if (hr===0) hr=12;
+      return `${hr}:${mins===0?'00':'30'} ${ampm}`;
+    }
+
+    // Обмеження тривалості за стартом
+    function limitDurationByStart(){
+      const { end } = getDayBounds(state.date);
+      const s = Number(startHourSel.value);
+      const maxDur = Math.max(0.5, end - s);
+
+      Array.from(durationSel.options).forEach(opt=>{
+        const v = Number(opt.value);
+        opt.disabled = v > maxDur;
+      });
+
+      if (Number(durationSel.value) > maxDur){
+        const newV = Math.max(0.5, Math.floor(maxDur * 2) / 2);
+        durationSel.value = String(newV);
+      }
+    }
+
+    function toDateInputValue(d){return d.toISOString().split('T')[0];}
+    function esc(s){return s.replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));}
+
+    function buildHourOptions(){
+      const {start,end} = getDayBounds(state.date);
+      startHourSel.innerHTML='';
+      for(let h=start; h<=end-0.5; h+=0.5){
+        const opt=document.createElement('option');
+        opt.value=h; opt.textContent=fmtHour12(h);
+        startHourSel.appendChild(opt);
+      }
+    }
+
+    function setModalReadOnly(ro){
+      const controls = [baySel,statusSel,startHourSel,durationSel,customerInp,vehicleInp,serviceInp,notesInp,applyAllBtn,clearAllBtn,phoneInp];
+      controls.forEach(el=>{ if(el) el.disabled = !!ro; });
+      document.querySelectorAll('#wheelGrid .wheel').forEach(btn=> btn.disabled = !!ro);
+      saveBtn.disabled = !!ro;
+      document.getElementById('deleteBtn').style.display = ro ? 'none' : (state.editingId ? 'inline-flex' : 'none');
+      document.getElementById('modalTitle').textContent = ro ? 'View Booking' : (state.editingId ? 'Edit Booking' : 'New Booking');
+    }
+
+    function openModal(b, opts={}){
+      const readOnly = opts.readOnly ?? isPastDate(state.date);
+      const {start,end} = getDayBounds(state.date);
+      modal.showModal();
+
+      buildHourOptions();
+
+      if(b && b.id){
+        state.editingId = b.id;
+        baySel.value = b.bay;
+        statusSel.value = b.status || 'pending';
+        startHourSel.value = b.start;
+        durationSel.value  = (b.end - b.start);
+        customerInp.value  = b.customer || '';
+        phoneInp.value     = b.phone || '';
+        vehicleInp.value   = b.vehicle || '';
+        serviceInp.value   = b.service || 'Balancing';
+        notesInp.value     = b.notes || '';
+        setVehicleColor(b.color ? {name: b.color.name || '', hex: b.color.hex || ''} : {name:'', hex:''});
+        setupWheelGrid(b.wheels || {});
+        deleteBtn.onclick=async ()=>{
+          if (isPastDate(state.date)) return;
+          state.bookings[state.date] = (state.bookings[state.date]||[]).filter(x=>x.id!==b.id);
+          saveBookings(); renderGrid();
+          await sbDelete(b.id);
+          await pullFromCloud();
+          modal.close();
+        };
+      }else{
+        state.editingId = null;
+        baySel.value = b?.bay || 1;
+        statusSel.value = 'pending';
+        startHourSel.value = (b?.start ?? start);
+        durationSel.value  = String(opts?.prefillDuration ?? 1);
+        customerInp.value  = '';
+        phoneInp.value     = '';
+        vehicleInp.value   = '';
+        serviceInp.value   = 'Balancing';
+        notesInp.value     = '';
+        setVehicleColor({name:'', hex:''});
+        setupWheelGrid({});
+      }
+      setModalReadOnly(readOnly);
+    }
+    closeModalBtn.onclick=()=>modal.close();
+
+    form.onsubmit=async (e)=>{
+      e.preventDefault();
+      if (isPastDate(state.date)){ alert('Past days are read-only.'); return; }
+      const wheels = collectWheelSelection();
+      const start  = Number(startHourSel.value);
+      const end    = start + Number(durationSel.value);
+      const bay    = Number(baySel.value);
+
+      const { end: dayEnd, closed } = getDayBounds(state.date);
+      if (closed){ alert('This day is closed.'); return; }
+      if (end > dayEnd){ alert(`Day ends at ${fmtHour12(dayEnd)}. Shorten the duration.`); return; }
+
+      if (isClosed(state.date, bay, start, end)){ alert('Selected time is CLOSED for this bay.'); return; }
+
+      const obj = {
+        id: state.editingId||crypto.randomUUID(),
+        bay,start,end,
+        customer: customerInp.value.trim(),
+        phone:    phoneInp.value.trim(),
+        vehicle:  vehicleInp.value.trim(),
+        service:  serviceInp.value.trim(),
+        status:   (statusSel.value||'pending').trim(),
+        wheels,
+        color: (currentColor && currentColor.hex) ? { name: currentColor.name, hex: currentColor.hex } : null,
+        notes: notesInp.value.trim()
+      };
+      const arr = state.bookings[state.date] || [];
+      const conflict = arr.some(x=>x.bay===bay && x.id!==obj.id && !(end<=x.start || start>=x.end));
+      if(conflict){ alert('Conflict in this bay.'); return; }
+      if(state.editingId){ const i=arr.findIndex(x=>x.id===obj.id); if(i>-1) arr[i]=obj; }
+      else { arr.push(obj); }
+      state.bookings[state.date]=arr;
+      saveBookings(); renderGrid();
+
+      await sbUpsert({ ...obj, date: state.date });
+      await pullFromCloud();
+
+      modal.close();
+    }
+
+    function loadBookings(){try{return JSON.parse(localStorage.getItem(CONFIG.storageKey))||{};}catch{return {};}}
+    function saveBookings(){localStorage.setItem(CONFIG.storageKey,JSON.stringify(state.bookings));}
+
+    // Wheels helpers
+    function setupWheelGrid(initial){
+      const gridEl = document.getElementById('wheelGrid');
+      ['DF','PF','DR','PR'].forEach(code=>{
+        const btn = gridEl.querySelector(`.wheel[data-wheel="${code}"]`);
+        const val = (initial && initial[code]) || '';
+        btn.dataset.val = val;
+        btn.querySelector('small').textContent = val || '—';
+        btn.onclick = ()=>{
+          if (btn.disabled) return;
+          const order = ['', 'Repair', 'Replacement', 'Balancing'];
+          const idx = order.indexOf(btn.dataset.val || '');
+          const next = order[(idx + 1) % order.length];
+          btn.dataset.val = next;
+          btn.querySelector('small').textContent = next || '—';
+        };
+      });
+    }
+    function collectWheelSelection(){
+      const res = {};
+      const gridEl = document.getElementById('wheelGrid');
+      ['DF','PF','DR','PR'].forEach(code=>{
+        const btn = gridEl.querySelector(`.wheel[data-wheel="${code}"]`);
+        const val = btn?.dataset?.val || '';
+        if(val) res[code] = val;
+      });
+      return res;
+    }
+    function wheelsSummary(wheels){
+      if(!wheels) return '';
+      const keys = Object.keys(wheels);
+      if(!keys.length) return '';
+      const abbr = {Repair:'Rep', Replacement:'Repl', Balancing:'Bal'};
+      return ' • ' + keys.map(k=>`${k}:${abbr[wheels[k]]||wheels[k]}`).join(', ');
+    }
+    function setAllWheels(val){
+      const gridEl = document.getElementById('wheelGrid');
+      ['DF','PF','DR','PR'].forEach(code=>{
+        const btn = gridEl.querySelector(`.wheel[data-wheel="${code}"]`);
+        if(!btn) return;
+        btn.dataset.val = val || '';
+        btn.querySelector('small').textContent = val || '—';
+      });
+    }
+
+    // Closed ranges store & checks
+    function loadClosed(){ try{ const raw = localStorage.getItem(CONFIG.closedKey); return raw ? JSON.parse(raw) : []; }catch(e){ return []; } }
+    function saveClosed(){ localStorage.setItem(CONFIG.closedKey, JSON.stringify(state.closed||[])); }
+    function isClosed(dateStr, bay, start, end){
+      const ranges = state.closed || [];
+      return ranges.some(r=>{
+        if (!r.bays || r.bays.indexOf(bay)===-1) return false;
+        if (!(r.from <= dateStr && dateStr <= r.to)) return false;
+        return (start < r.end) && (r.start < end);
+      });
+    }
+
+    // ініціалізація
+    datePicker.value = state.date;
+  </script>
+</body>
+</html>
