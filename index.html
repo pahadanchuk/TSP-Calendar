@@ -233,6 +233,11 @@
           <label>Start (time)</label>
           <select id="startHour"></select>
         </div>
+        <!-- NEW: choose the day -->
+<div>
+  <label>Day (date)</label>
+  <input type="date" id="editDate" required>
+</div>
         <div>
           <label>Duration</label>
           <select id="duration">
@@ -415,6 +420,17 @@
       }));
       saveBookings(); renderGrid();
     }
+    async function getBookingsForDate(dateStr){
+  if (state.bookings[dateStr]) return state.bookings[dateStr];
+  const rows = await sbListDay(dateStr);
+  state.bookings[dateStr] = rows.map(r=>({
+    id:r.id, bay:Number(r.bay), start:Number(r.start), end:Number(r.end),
+    customer:r.customer||'', vehicle:r.vehicle||'', service:r.service||'',
+    status:r.status||'pending', wheels:r.wheels||{}, notes:r.notes||'', phone:r.phone||'',
+    color:r.color||null
+  }));
+  return state.bookings[dateStr];
+}
 
     /* ===== Конфіг і стан ===== */
     const CONFIG = {
@@ -445,6 +461,11 @@
     const serviceInp   = document.getElementById('service');
     const notesInp     = document.getElementById('notes');
     const saveBtn      = document.getElementById('saveBtn');
+    // новий елемент для вибору дати бронювання
+const editDateInp = document.getElementById('editDate');
+
+// оригінальна дата бронювання (для порівняння при збереженні)
+let editOrigDate = null;
 
     const applyAllBtn  = document.getElementById('applyAllBtn');
     const clearAllBtn  = document.getElementById('clearAllBtn');
@@ -592,6 +613,21 @@
         sel.appendChild(opt);
       }
     }
+    function buildHourOptionsFor(dateStr){
+  const { start, end, closed } = getDayBounds(dateStr);
+  startHourSel.innerHTML = '';
+  if (closed){
+    const opt = document.createElement('option');
+    opt.value = ''; opt.textContent = 'Closed';
+    startHourSel.appendChild(opt);
+    return;
+  }
+  for(let h=start; h<=end-0.5; h+=0.5){
+    const opt=document.createElement('option');
+    opt.value=h; opt.textContent=fmtHour12(h);
+    startHourSel.appendChild(opt);
+  }
+}
 
     if (closeBayBtn){
       closeBayBtn.onclick = ()=>{
@@ -771,21 +807,21 @@
     }
 
     // Обмеження тривалості за стартом
-    function limitDurationByStart(){
-      const { end } = getDayBounds(state.date);
-      const s = Number(startHourSel.value);
-      const maxDur = Math.max(0.5, end - s);
+    function limitDurationByStart(dateStr = (editDateInp?.value || state.date)){
+  const { end } = getDayBounds(dateStr);
+  const s = Number(startHourSel.value);
+  const maxDur = Math.max(0.5, end - s);
 
-      Array.from(durationSel.options).forEach(opt=>{
-        const v = Number(opt.value);
-        opt.disabled = v > maxDur;
-      });
+  Array.from(durationSel.options).forEach(opt=>{
+    const v = Number(opt.value);
+    opt.disabled = v > maxDur;
+  });
 
-      if (Number(durationSel.value) > maxDur){
-        const newV = Math.max(0.5, Math.floor(maxDur * 2) / 2);
-        durationSel.value = String(newV);
-      }
-    }
+  if (Number(durationSel.value) > maxDur){
+    const newV = Math.max(0.5, Math.floor(maxDur * 2) / 2);
+    durationSel.value = String(newV);
+  }
+}
 
     function toDateInputValue(d){return d.toISOString().split('T')[0];}
     function esc(s){return s.replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]));}
@@ -808,11 +844,60 @@
       document.getElementById('deleteBtn').style.display = ro ? 'none' : (state.editingId ? 'inline-flex' : 'none');
       document.getElementById('modalTitle').textContent = ro ? 'View Booking' : (state.editingId ? 'Edit Booking' : 'New Booking');
     }
+    function buildHourOptionsFor(dateStr){
+  const { start, end } = getDayBounds(dateStr);
+  startHourSel.innerHTML = '';
+  for (let h = start; h <= end - 0.5; h += 0.5){
+    const opt = document.createElement('option');
+    opt.value = h;
+    opt.textContent = fmtHour12(h);
+    startHourSel.appendChild(opt);
+  }
+}
 
     function openModal(b, opts={}){
       const readOnly = opts.readOnly ?? isPastDate(state.date);
       const {start,end} = getDayBounds(state.date);
       modal.showModal();
+      // === DATE in modal ===
+if (editDateInp) {
+  // За замовчуванням — поточний день у календарі
+  editDateInp.value = state.date;
+
+  // запам’ятовуємо "оригінальну" дату при редагуванні
+  editOrigDate = b && b.id ? state.date : null;
+
+  // Забороняємо минулі дати
+  editDateInp.min = toDateInputValue(new Date());
+
+  // При зміні дати — перебудувати список часу (8:30–… у залежності від дня)
+  editDateInp.onchange = () => {
+    const d = editDateInp.value || state.date;
+
+    // не даємо змінити на минуле
+    if (isPastDate(d)) {
+      alert('Past days are read-only.');
+      editDateInp.value = editOrigDate || state.date;
+      return;
+    }
+
+    // Перебудувати список часу вже під новий день
+    buildHourOptionsFor(d);
+
+    // Скинути старт/тривалість, якщо вибір виходить за межі нового дня
+    const { start, end, closed } = getDayBounds(d);
+    if (closed) {
+      alert('This day is closed.');
+      editDateInp.value = editOrigDate || state.date;
+      return;
+    }
+    startHourSel.value = start;
+    limitDurationByStart();
+  };
+} else {
+  // fallback на стару логіку (на випадок якщо інпут не додали)
+  buildHourOptions();
+}
 
       buildHourOptions();
 
@@ -829,6 +914,10 @@
         notesInp.value     = b.notes || '';
         setVehicleColor(b.color ? {name: b.color.name || '', hex: b.color.hex || ''} : {name:'', hex:''});
         setupWheelGrid(b.wheels || {});
+        if (editDateInp) {
+    editDateInp.value = state.date;
+    buildHourOptionsFor(editDateInp.value);
+  }
         deleteBtn.onclick=async ()=>{
           if (isPastDate(state.date)) return;
           state.bookings[state.date] = (state.bookings[state.date]||[]).filter(x=>x.id!==b.id);
@@ -851,49 +940,85 @@
         setVehicleColor({name:'', hex:''});
         setupWheelGrid({});
       }
+      if (editDateInp) {
+    editDateInp.value = state.date;
+    buildHourOptionsFor(editDateInp.value);
+  }
       setModalReadOnly(readOnly);
     }
     closeModalBtn.onclick=()=>modal.close();
 
-    form.onsubmit=async (e)=>{
-      e.preventDefault();
-      if (isPastDate(state.date)){ alert('Past days are read-only.'); return; }
-      const wheels = collectWheelSelection();
-      const start  = Number(startHourSel.value);
-      const end    = start + Number(durationSel.value);
-      const bay    = Number(baySel.value);
+    form.onsubmit = async (e)=>{
+  e.preventDefault();
 
-      const { end: dayEnd, closed } = getDayBounds(state.date);
-      if (closed){ alert('This day is closed.'); return; }
-      if (end > dayEnd){ alert(`Day ends at ${fmtHour12(dayEnd)}. Shorten the duration.`); return; }
+  // 1) Яку дату зберігати?
+  const selDate = (editDateInp && editDateInp.value) ? editDateInp.value : state.date;
 
-      if (isClosed(state.date, bay, start, end)){ alert('Selected time is CLOSED for this bay.'); return; }
+  // Заборона минулого
+  if (isPastDate(selDate)) { alert('Past days are read-only.'); return; }
 
-      const obj = {
-        id: state.editingId||crypto.randomUUID(),
-        bay,start,end,
-        customer: customerInp.value.trim(),
-        phone:    phoneInp.value.trim(),
-        vehicle:  vehicleInp.value.trim(),
-        service:  serviceInp.value.trim(),
-        status:   (statusSel.value||'pending').trim(),
-        wheels,
-        color: (currentColor && currentColor.hex) ? { name: currentColor.name, hex: currentColor.hex } : null,
-        notes: notesInp.value.trim()
-      };
-      const arr = state.bookings[state.date] || [];
-      const conflict = arr.some(x=>x.bay===bay && x.id!==obj.id && !(end<=x.start || start>=x.end));
-      if(conflict){ alert('Conflict in this bay.'); return; }
-      if(state.editingId){ const i=arr.findIndex(x=>x.id===obj.id); if(i>-1) arr[i]=obj; }
-      else { arr.push(obj); }
-      state.bookings[state.date]=arr;
-      saveBookings(); renderGrid();
+  // 2) Межі для обраного дня
+  const { end: dayEnd, closed } = getDayBounds(selDate);
+  if (closed){ alert('This day is closed.'); return; }
 
-      await sbUpsert({ ...obj, date: state.date });
-      await pullFromCloud();
+  // 3) Зчитуємо значення форми
+  const wheels = collectWheelSelection();
+  const start  = Number(startHourSel.value);
+  const end    = start + Number(durationSel.value);
+  const bay    = Number(baySel.value);
 
-      modal.close();
-    }
+  if (end > dayEnd){ alert(`Day ends at ${fmtHour12(dayEnd)}. Shorten the duration.`); return; }
+  if (isClosed(selDate, bay, start, end)){ alert('Selected time is CLOSED for this bay.'); return; }
+
+  // 4) Формуємо об'єкт бронювання
+  const obj = {
+    id: state.editingId || crypto.randomUUID(),
+    bay, start, end,
+    customer: customerInp.value.trim(),
+    phone:    phoneInp.value.trim(),
+    vehicle:  vehicleInp.value.trim(),
+    service:  serviceInp.value.trim(),
+    status:   (statusSel.value||'pending').trim(),
+    wheels,
+    color: (currentColor && currentColor.hex) ? { name: currentColor.name, hex: currentColor.hex } : null,
+    notes: notesInp.value.trim()
+  };
+
+  // 5) Локальні конфлікти — перевіряємо в масиві дня selDate
+  const arr = state.bookings[selDate] || [];
+  const conflict = arr.some(x => x.bay === bay && x.id !== obj.id && !(end <= x.start || start >= x.end));
+  if (conflict){ alert('Conflict in this bay.'); return; }
+
+  // 6) Якщо редагували і змінили дату — прибрати зі старого дня
+  if (state.editingId && editOrigDate && editOrigDate !== selDate) {
+    const oldArr = state.bookings[editOrigDate] || [];
+    state.bookings[editOrigDate] = oldArr.filter(x => x.id !== obj.id);
+  }
+
+  // 7) Покласти/оновити в масив обраного дня
+  const newArr = state.bookings[selDate] || [];
+  const idx = newArr.findIndex(x => x.id === obj.id);
+  if (idx > -1) newArr[idx] = obj; else newArr.push(obj);
+  state.bookings[selDate] = newArr;
+
+  // 8) Зберегти локально і перемалювати
+  saveBookings();
+
+  // Якщо перемістили на іншу дату — перемкнемо календар, щоб одразу бачити запис
+  if (selDate !== state.date) {
+    state.date = selDate;
+    if (datePicker) datePicker.value = selDate;
+  }
+  renderGrid();
+
+  // 9) Зберегти у Supabase (upsert тієї ж id з новою датою)
+  await sbUpsert({ ...obj, date: selDate });
+
+  // 10) Перечитати з хмари та оновити грід
+  await pullFromCloud();
+
+  modal.close();
+};
 
     function loadBookings(){try{return JSON.parse(localStorage.getItem(CONFIG.storageKey))||{};}catch{return {};}}
     function saveBookings(){localStorage.setItem(CONFIG.storageKey,JSON.stringify(state.bookings));}
